@@ -1,0 +1,87 @@
+src/infrastructure/ffmpeg/video_renderer/ffmpeg_video_renderer_backend.cpp
+  s_f8dbc85f552039::t_fa37dde5b0633b 3,193-208,243,255-257,260-278,280-316,319-320,324,374-378,430
+  s_f8dbc85f552039::t_9ac5587e04a036 385
+  s_f8dbc85f552039::t_51bce9f1035877 279
+  s_f8dbc85f552039::t_afe83d808e2632 349
+tests/infrastructure/gpu/d3d11_video_readback_test.cpp
+  s_f8dbc85f552039::t_afe83d808e2632 3,13,328-381
+  s_f8dbc85f552039::t_51bce9f1035877 318-327,382
+  s_f8dbc85f552039::t_9ac5587e04a036 140,159,162,203,206,219,223,229,238,246,248,256,270,285,288,313
+  s_f8dbc85f552039::t_81e89f24f9e78c 383
+src/infrastructure/gpu/d3d11/d3d11_video_conversion.hpp
+  s_f8dbc85f552039::t_2cab3571c766bb 1-13,15-16,19-25
+  h_71186a0a6bfb09 14,17-18
+src/infrastructure/gpu/CMakeLists.txt
+  s_f8dbc85f552039::t_2cab3571c766bb 6
+src/infrastructure/statistics/performance_statistics.cpp
+  s_f8dbc85f552039::t_fa37dde5b0633b 181
+  s_f8dbc85f552039::t_afe83d808e2632 151-152
+src/infrastructure/gpu/readback/d3d11_video_readback.cpp
+  s_f8dbc85f552039::t_b65e99d815c921 118-131,154-157,165,170-173,177,224-240,278-279
+  s_f8dbc85f552039::t_c2c68239d362a7 117
+src/contracts/media/media_types.hpp
+  s_f8dbc85f552039::t_86a18618f3f8e8 89-92,98
+src/infrastructure/ffmpeg/video_decoder/ffmpeg_d3d11_video_frame_buffer.cpp
+  s_f8dbc85f552039::t_86a18618f3f8e8 97-104,109-120
+  h_71186a0a6bfb09 105-108
+src/infrastructure/ffmpeg/video_renderer/ffmpeg_video_renderer_backend.hpp
+  s_f8dbc85f552039::t_fa37dde5b0633b 8,17-18
+src/infrastructure/gpu/d3d11/d3d11_video_conversion.cpp
+  h_71186a0a6bfb09 67-69,78,128-132
+  s_f8dbc85f552039::t_2cab3571c766bb 1-66,70-77,79-127,133-209
+src/contracts/video_readback/video_readback.hpp
+  s_f8dbc85f552039::t_b65e99d815c921 32-37
+  s_f8dbc85f552039::t_c2c68239d362a7 31
+src/infrastructure/gpu/readback/d3d11_video_readback.hpp
+  s_f8dbc85f552039::t_c2c68239d362a7 20
+  s_f8dbc85f552039::t_b65e99d815c921 21-23,26-29
+src/contracts/video_conversion/video_conversion.hpp
+  s_f8dbc85f552039::t_86a18618f3f8e8 1-13,18-21,24-26
+  h_71186a0a6bfb09 14-17,22-23
+src/ioc/ioc_container.cpp
+  s_f8dbc85f552039::t_fa37dde5b0633b 32-37,81-87,90-91
+src/infrastructure/ffmpeg/video_decoder/ffmpeg_d3d11_video_frame_buffer.hpp
+  s_f8dbc85f552039::t_86a18618f3f8e8 37
+docs/modules/performance_statistics.md
+  s_f8dbc85f552039::t_7a5817ab33c1a9 75-85
+  s_f8dbc85f552039::t_e790c4689e4bce 94
+docs/modules/video_readback/video_readback.md
+  s_f8dbc85f552039::t_9ac5587e04a036 35,58
+  s_f8dbc85f552039::t_e790c4689e4bce 4,59-60
+tests/infrastructure/ffmpeg/video_decoder/ffmpeg_hardware_decode_test.cpp
+  s_f8dbc85f552039::t_9ac5587e04a036 391
+tests/infrastructure/ffmpeg/video_renderer/ffmpeg_video_renderer_readback_test.cpp
+  s_f8dbc85f552039::t_9ac5587e04a036 58
+src/infrastructure/ffmpeg/video_renderer/video_renderer_statistics.hpp
+  s_f8dbc85f552039::t_afe83d808e2632 25
+  s_f8dbc85f552039::t_fa37dde5b0633b 37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "5.30.12",
+  "base_commit_sha": "58f94e2cbee9eacb55d9035ea5199e5290d1f29b",
+  "prompts": {},
+  "humans": {
+    "h_71186a0a6bfb09": {
+      "author": "wuyuanyi <wuyuanyi@h-partners.com>",
+      "overridden": {
+        "s_f8dbc85f552039": 14
+      }
+    }
+  },
+  "sessions": {
+    "s_f8dbc85f552039": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18152-f6cf-7b20-81d6-85880ed657a7",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "wuyuanyi <wuyuanyi@h-partners.com>",
+      "custom_attributes": {
+        "stats_models": {"gpt-6.2-sol":{"additions":554,"deletions":52}},
+        "stats_total_additions": 554,
+        "stats_total_deletions": 52
+      }
+    }
+  }
+}
