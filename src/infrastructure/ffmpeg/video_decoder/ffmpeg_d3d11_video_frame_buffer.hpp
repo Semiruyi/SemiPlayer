@@ -34,6 +34,7 @@ public:
     FfmpegD3D11VideoFrameBuffer& operator=(const FfmpegD3D11VideoFrameBuffer&) = delete;
 
     [[nodiscard]] contracts::media::VideoPixelFormat pixel_format() const noexcept override;
+    [[nodiscard]] contracts::media::VideoColorSpace color_space() const noexcept override;
     [[nodiscard]] std::uint32_t width() const noexcept override;
     [[nodiscard]] std::uint32_t height() const noexcept override;
     [[nodiscard]] const contracts::media::VideoFrameResource& resource() const noexcept override;

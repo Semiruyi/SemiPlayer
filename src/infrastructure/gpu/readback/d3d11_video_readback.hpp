@@ -17,9 +17,16 @@ public:
 
     [[nodiscard]] std::expected<std::unique_ptr<const contracts::media::VideoFrameBuffer>,
                                 contracts::video_readback::ReadbackError>
-    readback(const contracts::media::VideoFrameBuffer& input) override;
+    readback_to_cpu_frame(const contracts::media::VideoFrameBuffer& input) override;
+    [[nodiscard]] std::expected<void, contracts::video_readback::ReadbackError>
+    readback_rgba_into(const contracts::media::VideoFrameBuffer& input,
+                       std::span<std::byte> pixels, std::uint32_t stride) override;
 
 private:
+    [[nodiscard]] std::expected<std::unique_ptr<const contracts::media::VideoFrameBuffer>,
+                                contracts::video_readback::ReadbackError>
+    transfer(const contracts::media::VideoFrameBuffer& input,
+             std::optional<std::span<std::byte>> pixels, std::uint32_t stride);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

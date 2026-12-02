@@ -1,7 +1,7 @@
 # 视频帧回读
 
 消费端按需取得 CPU 像素的同步能力。契约位于 contracts/video_readback，原生实现位于
-infrastructure/gpu/readback，不依赖 domain 或 FFmpeg。当前支持 D3D11 NV12/P010。
+infrastructure/gpu/readback，不依赖 domain 或 FFmpeg。支持 D3D11 NV12/P010，以及写入调用方缓冲区的 RGBA8 回读。
 转换后端已接入回读，正常播放可接收 [D3D11 硬解](../hardware_decode/hardware_decode.md) 输出；GPU 颜色转换尚未启用。
 
 ## 职责与依赖
@@ -32,7 +32,7 @@ DefaultVideoRenderer（不变）
 
 ```cpp
 std::expected<std::unique_ptr<const media::VideoFrameBuffer>, ReadbackError>
-readback(const media::VideoFrameBuffer& input);
+readback_to_cpu_frame(const media::VideoFrameBuffer& input);
 ```
 
 - 同步、按顺序使用；同一实例不能并发调用。
@@ -55,7 +55,9 @@ D3D11 原生错误码为 HRESULT；没有原生错误码时填 0，失败仍由 
 6. Map 等待 staging 可被 CPU 读取，按 RowPitch 逐行复制有效像素。
 7. 通过作用域清理 Unmap，再释放 context 锁。
 
-第一版支持 NV12 和 P010 的单 mip、单采样纹理；不支持的格式明确失败。
+NV12、P010 和 RGBA8 均要求单 mip、单采样纹理。NV12/P010 由 `readback_to_cpu_frame` 返回独立的
+CPU 帧。RGBA8 使用 `readback_rgba_into`，按源 RowPitch 和目的 stride 复制可见像素，
+调用方负责缓冲区所有权。两种入口共用 staging 缓存和回读统计。
 纹理分配宽高必须满足 planar 格式要求，但有效图像宽高可以是奇数。
 UV 起始地址按 RowPitch × 纹理分配高度计算，不能使用有效图像高度。
 UV 的有效行宽按色度采样向上取整，P010 每个分量占两个字节。

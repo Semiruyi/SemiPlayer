@@ -86,11 +86,16 @@ struct CpuVideoFrameResource final : VideoFrameResource {
 
 // Owns one frame's backing resources. Domain code observes image metadata and
 // transports this owner without interpreting platform-specific descriptions.
+enum class VideoColorSpace : std::uint8_t {
+    Unspecified, Bt601Limited, Bt601Full, Bt709Limited, Bt709Full, Unsupported,
+};
+
 class VideoFrameBuffer {
 public:
     virtual ~VideoFrameBuffer() = default;
 
     [[nodiscard]] virtual VideoPixelFormat pixel_format() const noexcept = 0;
+    [[nodiscard]] virtual VideoColorSpace color_space() const noexcept { return VideoColorSpace::Unspecified; }
     [[nodiscard]] virtual std::uint32_t width() const noexcept = 0;
     [[nodiscard]] virtual std::uint32_t height() const noexcept = 0;
     [[nodiscard]] virtual const VideoFrameResource& resource() const noexcept = 0;

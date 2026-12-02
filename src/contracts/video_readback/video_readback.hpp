@@ -28,7 +28,13 @@ public:
     virtual ~VideoReadback() = default;
 
     [[nodiscard]] virtual std::expected<std::unique_ptr<const media::VideoFrameBuffer>, ReadbackError>
-    readback(const media::VideoFrameBuffer& input) = 0;
+    readback_to_cpu_frame(const media::VideoFrameBuffer& input) = 0;
+
+    // Writes visible RGBA8 rows into caller-owned storage.
+    [[nodiscard]] virtual std::expected<void, ReadbackError>
+    readback_rgba_into(const media::VideoFrameBuffer&, std::span<std::byte>, std::uint32_t) {
+        return std::unexpected(ReadbackError{ReadbackOperation::Validate, 0, "packed RGBA readback is unsupported"});
+    }
 };
 
 } // namespace semi::contracts::video_readback

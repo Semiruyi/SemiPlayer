@@ -5,6 +5,7 @@
 #include <memory>
 
 namespace semi::contracts::video_readback { class VideoReadback; }
+namespace semi::contracts::video_conversion { class VideoConversion; }
 namespace semi::infra { class Notifier; }
 
 namespace semi::infra::ffmpeg::video_renderer {
@@ -13,7 +14,8 @@ class FfmpegVideoRendererBackend final : public contracts::video_renderer::Video
 public:
     explicit FfmpegVideoRendererBackend(
         std::shared_ptr<contracts::video_readback::VideoReadback> readback = {},
-        std::shared_ptr<Notifier> notifier = {});
+        std::shared_ptr<Notifier> notifier = {},
+        std::shared_ptr<contracts::video_conversion::VideoConversion> conversion = {});
     ~FfmpegVideoRendererBackend() override;
 
     [[nodiscard]] std::expected<void, contracts::video_renderer::VideoRendererBackendError>

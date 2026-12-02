@@ -29,6 +29,12 @@
 #include "infrastructure/statistics/performance_statistics.hpp"
 #include "infrastructure/notifier/default_notifier.hpp"
 
+#if defined(_WIN32)
+#include "infrastructure/gpu/d3d11/d3d11_video_conversion.hpp"
+#include <cstdlib>
+#include <string_view>
+#endif
+
 #define SEMI_LOG_TAG "ioc"
 
 namespace semi::ioc {
@@ -72,9 +78,17 @@ bool IoCContainer::assemble() noexcept {
         auto video_decoder_backend =
             std::make_shared<infra::ffmpeg::video_decoder::FfmpegVideoDecoderBackend>(
                 infra::ffmpeg::hardware_decode::make_platform_hardware_decode_provider(gpu_devices));
+        std::shared_ptr<contracts::video_conversion::VideoConversion> video_conversion;
+#if defined(_WIN32)
+        const auto* gpu_conversion = std::getenv("SEMI_PLAYER_GPU_CONVERSION");
+        if (gpu_conversion && std::string_view(gpu_conversion) == "1") {
+            video_conversion = std::make_shared<infra::gpu::D3D11VideoConversion>(gpu_devices);
+        }
+#endif
         auto video_renderer_backend =
             std::make_shared<infra::ffmpeg::video_renderer::FfmpegVideoRendererBackend>(
-                std::make_shared<infra::gpu::D3D11VideoReadback>(notifier), notifier);
+                std::make_shared<infra::gpu::D3D11VideoReadback>(notifier), notifier,
+                std::move(video_conversion));
 #if defined(SEMI_USE_NULL_AUDIO_OUTPUT)
         auto audio_output_backend =
             std::make_shared<infra::audio_output::NullAudioOutputBackend>(audio_realtime_notifier);

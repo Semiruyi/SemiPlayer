@@ -1,5 +1,6 @@
 #include "infrastructure/ffmpeg/video_renderer/ffmpeg_video_renderer_backend.hpp"
 #include "contracts/video_readback/video_readback.hpp"
+#include "contracts/video_conversion/video_conversion.hpp"
 #include "infrastructure/ffmpeg/video_renderer/video_renderer_statistics.hpp"
 #include "infrastructure/notifier/notifier.hpp"
 #include "infrastructure/log/log.hpp"
@@ -189,6 +190,22 @@ bool valid_dimension(std::uint32_t value) noexcept {
     return value > 0 && value <= static_cast<std::uint32_t>(std::numeric_limits<int>::max());
 }
 
+void observe_format(VideoRendererStatistics& report, const contracts::media::VideoFrameBuffer& input,
+                    std::uint32_t output_width, std::uint32_t output_height) noexcept {
+    if (!report.input_observed) {
+        report.input_observed = true;
+        report.input_format = input.pixel_format();
+        report.input_width = input.width();
+        report.input_height = input.height();
+        report.output_width = output_width;
+        report.output_height = output_height;
+    } else if (report.input_format != input.pixel_format() || report.input_width != input.width() ||
+               report.input_height != input.height() || report.output_width != output_width ||
+               report.output_height != output_height) {
+        report.format_changed = true;
+    }
+}
+
 bool valid_source(const contracts::media::CpuVideoFrameResource& input,
                   VideoPixelFormat source_format,
                   std::uint32_t width,
@@ -223,6 +240,7 @@ bool valid_source(const contracts::media::CpuVideoFrameResource& input,
 
 struct FfmpegVideoRendererBackend::Impl {
     std::shared_ptr<contracts::video_readback::VideoReadback> readback;
+    std::shared_ptr<contracts::video_conversion::VideoConversion> conversion;
     std::shared_ptr<Notifier> notifier;
     VideoRendererStatistics statistics;
     Clock::time_point configured_at;
@@ -234,14 +252,76 @@ struct FfmpegVideoRendererBackend::Impl {
     std::uint32_t output_width = 0;
     std::uint32_t output_height = 0;
     bool configured = false;
+
+    std::expected<RenderedVideo, VideoRendererBackendError>
+    render_gpu(const DecodedVideo& input, VideoRendererStatistics* report);
 };
+
+std::expected<RenderedVideo, VideoRendererBackendError>
+FfmpegVideoRendererBackend::Impl::render_gpu(const DecodedVideo& input, VideoRendererStatistics* report) {
+    constexpr auto op = VideoRendererBackendOperation::Render;
+    if (!readback) return std::unexpected(make_state_error(op, "GPU rendering requires RGBA readback"));
+    const auto& source = *input.buffer;
+    const auto width = options.output_width == 0 ? source.width() : options.output_width;
+    const auto height = options.output_height == 0 ? source.height() : options.output_height;
+    if (!valid_dimension(width) || !valid_dimension(height) ||
+        width > std::numeric_limits<std::uint32_t>::max() / 4) {
+        return std::unexpected(make_state_error(op, "GPU rendering output dimensions are invalid"));
+    }
+    const auto stride = width * 4;
+    if (height > std::vector<std::byte>{}.max_size() / stride) {
+        return std::unexpected(make_state_error(op, "GPU rendering output buffer size overflows"));
+    }
+    if (report) observe_format(*report, source, width, height);
+    try {
+        auto converted = [&] {
+            PhaseTimer timer(report ? &report->gpu_convert : nullptr);
+            return conversion->convert(source, options.output_pixel_format, width, height);
+        }();
+        if (!converted) {
+            return std::unexpected(make_error(op, converted.error().native_code,
+                                              "GPU video conversion failed: " + converted.error().message));
+        }
+        if (!*converted || (*converted)->pixel_format() != VideoPixelFormat::Rgba8 ||
+            (*converted)->width() != width || (*converted)->height() != height ||
+            contracts::media::resource_as<contracts::media::CpuVideoFrameResource>(**converted)) {
+            return std::unexpected(make_state_error(op, "GPU conversion returned an invalid RGBA frame"));
+        }
+
+        RenderedVideo output{
+            .pixel_format = VideoPixelFormat::Rgba8,
+            .width = width,
+            .height = height,
+            .stride_bytes = stride,
+            .pixels = [&] {
+                PhaseTimer timer(report ? &report->allocate_rgba : nullptr);
+                return std::vector<std::byte>(static_cast<std::size_t>(stride) * height);
+            }(),
+            .pts_us = input.pts_us,
+        };
+        auto copied = [&] {
+            PhaseTimer timer(report ? &report->readback : nullptr);
+            return readback->readback_rgba_into(**converted, output.pixels, stride);
+        }();
+        if (!copied) {
+            return std::unexpected(make_error(op, copied.error().native_code,
+                                              "GPU RGBA readback failed: " + copied.error().message));
+        }
+        if (report) report->output_bytes += output.pixels.size();
+        return output;
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(make_error(op, AVERROR(ENOMEM), "GPU rendering allocation failed"));
+    }
+}
 
 FfmpegVideoRendererBackend::FfmpegVideoRendererBackend(
     std::shared_ptr<contracts::video_readback::VideoReadback> readback,
-    std::shared_ptr<Notifier> notifier)
+    std::shared_ptr<Notifier> notifier,
+    std::shared_ptr<contracts::video_conversion::VideoConversion> conversion)
     : impl_(std::make_unique<Impl>()) {
     impl_->readback = std::move(readback);
     impl_->notifier = std::move(notifier);
+    impl_->conversion = std::move(conversion);
 }
 
 FfmpegVideoRendererBackend::~FfmpegVideoRendererBackend() {
@@ -266,6 +346,7 @@ FfmpegVideoRendererBackend::configure(const VideoRendererOptions& options) {
     impl_->configured = true;
     if (impl_->notifier) {
         impl_->statistics = {};
+        impl_->statistics.gpu_conversion_enabled = static_cast<bool>(impl_->conversion);
         impl_->statistics.configured_at_unix_ms = unix_ms();
         impl_->configured_at = Clock::now();
     }
@@ -290,13 +371,18 @@ FfmpegVideoRendererBackend::render(const DecodedVideo& input) {
     std::unique_ptr<const contracts::media::VideoFrameBuffer> downloaded;
     auto* cpu = contracts::media::resource_as<contracts::media::CpuVideoFrameResource>(*source);
     if (!cpu) {
+        if (impl_->conversion) {
+            auto result = impl_->render_gpu(input, report);
+            outcome.succeeded = result.has_value();
+            return result;
+        }
         if (!impl_->readback) {
             return std::unexpected(make_state_error(VideoRendererBackendOperation::Render,
                                                     "video scaler requires CPU frame resources or a readback backend"));
         }
         auto result = [&] {
             PhaseTimer timer(report ? &report->readback : nullptr);
-            return impl_->readback->readback(*source);
+            return impl_->readback->readback_to_cpu_frame(*source);
         }();
         if (!result) {
             return std::unexpected(make_error(VideoRendererBackendOperation::Render,
@@ -341,20 +427,7 @@ FfmpegVideoRendererBackend::render(const DecodedVideo& input) {
                                                 "rendered video dimensions are invalid"));
     }
 
-    if (report) {
-        if (!report->input_observed) {
-            report->input_observed = true;
-            report->input_format = source_format;
-            report->input_width = source_width;
-            report->input_height = source_height;
-            report->output_width = output_width;
-            report->output_height = output_height;
-        } else if (report->input_format != source_format || report->input_width != source_width ||
-                   report->input_height != source_height || report->output_width != output_width ||
-                   report->output_height != output_height) {
-            report->format_changed = true;
-        }
-    }
+    if (report) observe_format(*report, *source, output_width, output_height);
 
     if (impl_->context == nullptr || impl_->source_format != source_format ||
         impl_->source_width != source_width || impl_->source_height != source_height ||

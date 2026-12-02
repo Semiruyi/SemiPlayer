@@ -94,6 +94,30 @@ std::uint32_t FfmpegD3D11VideoFrameBuffer::width() const noexcept {
     return static_cast<std::uint32_t>(frame_->width);
 }
 
+contracts::media::VideoColorSpace FfmpegD3D11VideoFrameBuffer::color_space() const noexcept {
+    using enum contracts::media::VideoColorSpace;
+    switch (frame_->color_trc) {
+    case AVCOL_TRC_UNSPECIFIED:
+    case AVCOL_TRC_BT709:
+    case AVCOL_TRC_SMPTE170M:
+        break;
+    default:
+        return Unsupported;
+    }
+    if (frame_->chroma_location != AVCHROMA_LOC_UNSPECIFIED &&
+        frame_->chroma_location != AVCHROMA_LOC_LEFT) {
+        return Unsupported;
+    }
+    const bool full = frame_->color_range == AVCOL_RANGE_JPEG;
+    switch (frame_->colorspace) {
+    case AVCOL_SPC_BT709: return full ? Bt709Full : Bt709Limited;
+    case AVCOL_SPC_BT470BG:
+    case AVCOL_SPC_SMPTE170M:
+    case AVCOL_SPC_UNSPECIFIED: return full ? Bt601Full : Bt601Limited;
+    default: return Unsupported;
+    }
+}
+
 std::uint32_t FfmpegD3D11VideoFrameBuffer::height() const noexcept {
     return static_cast<std::uint32_t>(frame_->height);
 }

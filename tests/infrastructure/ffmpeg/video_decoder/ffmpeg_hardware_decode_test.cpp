@@ -388,7 +388,7 @@ TEST_F(FfmpegHardwareDecodeTest, D3D11ResetAndReconfigureDecodeAgainWhileOldSurf
         if (cycle != 0) backend.unconfigure();
     }
     gpu::D3D11VideoReadback readback;
-    auto cpu = readback.readback(*retained.buffer);
+    auto cpu = readback.readback_to_cpu_frame(*retained.buffer);
     ASSERT_TRUE(cpu) << cpu.error().message;
     EXPECT_NE(resource_as<CpuVideoFrameResource>(**cpu), nullptr);
 }

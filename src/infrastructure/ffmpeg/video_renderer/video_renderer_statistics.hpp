@@ -22,6 +22,7 @@ struct VideoRendererStatistics {
     std::uint64_t failed_calls = 0;
     std::uint64_t output_bytes = 0;
     bool input_observed = false;
+    bool gpu_conversion_enabled = false;
     bool format_changed = false;
     contracts::media::VideoPixelFormat input_format = contracts::media::VideoPixelFormat::Unknown;
     std::uint32_t input_width = 0;
@@ -33,6 +34,7 @@ struct VideoRendererStatistics {
     RenderTiming create_scaler;
     RenderTiming allocate_rgba;
     RenderTiming scale;
+    RenderTiming gpu_convert;
 };
 
 } // namespace semi::infra::ffmpeg::video_renderer

@@ -55,7 +55,7 @@ public:
     std::weak_ptr<int> output_lifetime;
 
     std::expected<std::unique_ptr<const VideoFrameBuffer>, ReadbackError>
-    readback(const VideoFrameBuffer& input) override {
+    readback_to_cpu_frame(const VideoFrameBuffer& input) override {
         ++calls;
         last_input = &input;
         if (mode == Mode::Throw) throw std::runtime_error("readback exception");

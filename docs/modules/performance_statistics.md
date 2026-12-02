@@ -72,6 +72,17 @@ create_staging 只在实际创建/替换时计时，其 mean_call_ms 是单次�
 
 ## 视频渲染统计
 
+Windows 下可在启动进程前设置 `SEMI_PLAYER_GPU_CONVERSION=1`。IoC 在组装时读取该变量，注入
+D3D11 Video Processor。开启时 CPU 帧仍走 swscale，D3D11 NV12 SDR 帧走 GPU RGBA 转换，再直接
+回读到 CPU RGBA 输出。GPU 路径拒绝不支持的资源或颜色组合，并沿现有渲染错误通道上报。
+未设置变量时使用原有 YUV 回读加 swscale 路径，便于在同一个构建里做 A/B 对比。
+GPU 路径支持 BT.601/BT.709 的有限和全范围，缺失颜色矩阵时按 BT.601，缺失范围时按有限范围，
+缺失色度位置时按 left。
+
+开启时报告的 backend 为 `ffmpeg_with_gpu_conversion`，`phases.gpu_convert` 的调用次数
+表示实际尝试 GPU 转换的次数。该阶段计入能力初始化、资源准备和 VideoProcessorBlt 提交的
+墙钟时间。GPU 执行的等待可能落在随后 RGBA 回读的 Map 中。比较时使用完整 render 调用耗时。
+
 FFmpeg 渲染后端定义 `infrastructure/ffmpeg/video_renderer/VideoRendererStatistics`，
 IoC 注入 Notifier；不修改 domain、媒体契约或公共 API。不注入 Notifier 时不读取统计时钟。
 成功 configure 时开始新的窗口，unconfigure 时发送一次值快照，析构沿用 unconfigure；
@@ -80,7 +91,7 @@ Seek reset 清除转换器缓存，但不清零统计；窗口内出现渲染失
 
 | 字段 | 含义 |
 |---|---|
-| module / backend / reason | video_renderer / ffmpeg_swscale / unconfigure（含析构调用） |
+| module / backend / reason | video_renderer / ffmpeg_swscale 或 ffmpeg_with_gpu_conversion / unconfigure（含析构调用） |
 | configured_at_unix_ms / finished_at_unix_ms / configured_duration_ms | 配置成功至取消配置的时间窗口，包含暂停和等待 |
 | calls / successful_calls / failed_calls | 配置期间 render 调用数及结果，包含验证失败与异常；配置外调用不计 |
 | output_bytes | 成功输出的有效 RGBA 字节数，不含 SIMD 尾部 |

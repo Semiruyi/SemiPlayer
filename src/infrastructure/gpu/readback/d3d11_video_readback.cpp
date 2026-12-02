@@ -114,7 +114,21 @@ D3D11VideoReadback::~D3D11VideoReadback() {
 }
 
 std::expected<std::unique_ptr<const contracts::media::VideoFrameBuffer>, ReadbackError>
-D3D11VideoReadback::readback(const contracts::media::VideoFrameBuffer& input) {
+D3D11VideoReadback::readback_to_cpu_frame(const contracts::media::VideoFrameBuffer& input) {
+    return transfer(input, std::nullopt, 0);
+}
+
+std::expected<void, ReadbackError>
+D3D11VideoReadback::readback_rgba_into(const contracts::media::VideoFrameBuffer& input,
+                                     std::span<std::byte> pixels, std::uint32_t stride) {
+    auto result = transfer(input, pixels, stride);
+    if (!result) return std::unexpected(std::move(result.error()));
+    return {};
+}
+
+std::expected<std::unique_ptr<const contracts::media::VideoFrameBuffer>, ReadbackError>
+D3D11VideoReadback::transfer(const contracts::media::VideoFrameBuffer& input,
+                            std::optional<std::span<std::byte>> pixels, std::uint32_t stride) {
     auto* report = impl_->notifier ? &impl_->statistics : nullptr;
     PhaseTimer total_timer(report ? &report->total : nullptr);
     CallOutcome outcome{report};
@@ -137,9 +151,10 @@ D3D11VideoReadback::readback(const contracts::media::VideoFrameBuffer& input) {
         return error(ReadbackOperation::Validate, 0, "D3D11 readback requires a valid D3D11 resource");
     }
     DXGI_FORMAT format;
-    if (input.pixel_format() == VideoPixelFormat::Nv12) format = DXGI_FORMAT_NV12;
-    else if (input.pixel_format() == VideoPixelFormat::P010) format = DXGI_FORMAT_P010;
-    else return error(ReadbackOperation::Validate, 0, "D3D11 readback supports NV12 and P010 only");
+    if (pixels && input.pixel_format() == VideoPixelFormat::Rgba8) format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    else if (!pixels && input.pixel_format() == VideoPixelFormat::Nv12) format = DXGI_FORMAT_NV12;
+    else if (!pixels && input.pixel_format() == VideoPixelFormat::P010) format = DXGI_FORMAT_P010;
+    else return error(ReadbackOperation::Validate, 0, "D3D11 readback format does not match destination");
 
     D3D11_TEXTURE2D_DESC layout{};
     source->texture->GetDesc(&layout);
@@ -147,15 +162,19 @@ D3D11VideoReadback::readback(const contracts::media::VideoFrameBuffer& input) {
     source->texture->GetDevice(texture_device.GetAddressOf());
     if (texture_device.Get() != source->device->native_device() || layout.Format != format ||
         source->array_slice >= layout.ArraySize || layout.MipLevels != 1 ||
-        layout.SampleDesc.Count != 1 || (layout.Width % 2) != 0 || (layout.Height % 2) != 0 ||
+        layout.SampleDesc.Count != 1 || (!pixels && ((layout.Width % 2) != 0 || (layout.Height % 2) != 0)) ||
         input.width() == 0 || input.height() == 0 ||
         input.width() > layout.Width || input.height() > layout.Height) {
         return error(ReadbackOperation::Validate, 0, "D3D11 frame device, format, slice or dimensions are invalid");
     }
+    const auto rgba_row_bytes = static_cast<std::uint64_t>(input.width()) * 4;
+    if (pixels && (stride < rgba_row_bytes || pixels->size() / stride < input.height())) {
+        return error(ReadbackOperation::Validate, 0, "D3D11 RGBA readback destination is too small");
+    }
 
     try {
         std::unique_ptr<detail::OwnedCpuVideoFrameBuffer> output;
-        {
+        if (!pixels) {
             PhaseTimer timer(report ? &report->allocate_cpu : nullptr);
             output = std::make_unique<detail::OwnedCpuVideoFrameBuffer>(
                 input.pixel_format(), input.width(), input.height());
@@ -202,6 +221,23 @@ D3D11VideoReadback::readback(const contracts::media::VideoFrameBuffer& input) {
                          "D3D11 Map for readback failed");
         }
         UnmapOnExit unmap{context, impl_->staging.Get(), report ? &report->unmap : nullptr};
+        if (pixels) {
+            if (!mapped.pData || mapped.RowPitch < rgba_row_bytes ||
+                input.height() > std::numeric_limits<std::size_t>::max() / mapped.RowPitch) {
+                return error(ReadbackOperation::Map, 0, "D3D11 mapped RGBA layout has invalid pointer or row pitch");
+            }
+            {
+                PhaseTimer timer(report ? &report->copy_cpu : nullptr);
+                const auto* data = static_cast<const std::byte*>(mapped.pData);
+                for (std::size_t row = 0; row < input.height(); ++row) {
+                    std::memcpy(pixels->data() + row * stride, data + row * mapped.RowPitch,
+                                static_cast<std::size_t>(rgba_row_bytes));
+                }
+            }
+            if (report) report->copied_bytes += rgba_row_bytes * input.height();
+            outcome.succeeded = true;
+            return nullptr;
+        }
         const auto* cpu = contracts::media::resource_as<contracts::media::CpuVideoFrameResource>(*output);
         const auto maximum = std::numeric_limits<std::size_t>::max();
         const auto total_rows = static_cast<std::size_t>(layout.Height) + layout.Height / 2;
@@ -239,6 +275,8 @@ D3D11VideoReadback::readback(const contracts::media::VideoFrameBuffer& input) {
     }
 #else
     (void)input;
+    (void)pixels;
+    (void)stride;
     return error(ReadbackOperation::Validate, 0, "D3D11 readback is not supported on this platform");
 #endif
 }

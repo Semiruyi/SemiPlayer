@@ -1,5 +1,6 @@
 #include "infrastructure/gpu/readback/d3d11_video_readback.hpp"
 #include "infrastructure/gpu/d3d11/d3d11_device.hpp"
+#include "infrastructure/gpu/d3d11/d3d11_video_conversion.hpp"
 #include "infrastructure/gpu/d3d11/d3d11_video_frame_resource.hpp"
 #include "infrastructure/gpu/readback/detail/owned_cpu_video_frame_buffer.hpp"
 #include "infrastructure/ffmpeg/video_renderer/ffmpeg_video_renderer_backend.hpp"
@@ -9,6 +10,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <cstring>
 
 namespace semi::infra::gpu {
@@ -135,7 +137,7 @@ protected:
 TEST_P(D3D11VideoReadbackTest, ReadsSelectedSliceAndCroppedOddDimensionsIntoIndependentMemory) {
     auto input = make_frame();
     ASSERT_NE(input, nullptr);
-    auto output = readback.readback(*input);
+    auto output = readback.readback_to_cpu_frame(*input);
     ASSERT_TRUE(output.has_value()) << output.error().message;
     EXPECT_EQ((*output)->width(), 61U);
     EXPECT_EQ((*output)->height(), 29U);
@@ -154,10 +156,10 @@ TEST_P(D3D11VideoReadbackTest, PublishesOneOwnedReportWithErrorsAndCachedStaging
         auto input = make_frame();
         ASSERT_NE(input, nullptr);
         input->test_resource().array_slice = 99;
-        EXPECT_FALSE(measured.readback(*input));
+        EXPECT_FALSE(measured.readback_to_cpu_frame(*input));
         input->test_resource().array_slice = 1;
         for (int i = 0; i < 2; ++i) {
-            auto output = measured.readback(*input);
+            auto output = measured.readback_to_cpu_frame(*input);
             ASSERT_TRUE(output) << output.error().message;
             const auto* cpu = resource_as<CpuVideoFrameResource>(**output);
             expected_bytes += cpu->plane(0).size_bytes + cpu->plane(1).size_bytes;
@@ -198,10 +200,10 @@ TEST_P(D3D11VideoReadbackTest, SuppressesUnusedReportAndMarksInputChanges) {
         D3D11VideoReadback measured(notifier);
         auto input = make_frame();
         ASSERT_NE(input, nullptr);
-        ASSERT_TRUE(measured.readback(*input));
+        ASSERT_TRUE(measured.readback_to_cpu_frame(*input));
         auto resized = make_frame(80, 48, 77, 45);
         ASSERT_NE(resized, nullptr);
-        ASSERT_TRUE(measured.readback(*resized));
+        ASSERT_TRUE(measured.readback_to_cpu_frame(*resized));
     }
     ASSERT_EQ(reports.size(), 1U);
     EXPECT_EQ(reports[0].total.calls, 2U);
@@ -214,17 +216,17 @@ TEST_P(D3D11VideoReadbackTest, SuppressesUnusedReportAndMarksInputChanges) {
 TEST_P(D3D11VideoReadbackTest, RepeatedFramesAndLayoutChangesHaveNoStalePixels) {
     auto first = make_frame(64, 32, 64, 32, 0);
     ASSERT_NE(first, nullptr);
-    auto old_output = readback.readback(*first);
+    auto old_output = readback.readback_to_cpu_frame(*first);
     ASSERT_TRUE(old_output.has_value());
     auto second = make_frame(64, 32, 61, 29, 1);
     ASSERT_NE(second, nullptr);
-    auto next = readback.readback(*second);
+    auto next = readback.readback_to_cpu_frame(*second);
     ASSERT_TRUE(next.has_value());
     compare(**next, 64, 32, 1);
     compare(**old_output, 64, 32, 0);
     auto resized = make_frame(80, 48, 77, 45, 0);
     ASSERT_NE(resized, nullptr);
-    auto result = readback.readback(*resized);
+    auto result = readback.readback_to_cpu_frame(*resized);
     ASSERT_TRUE(result.has_value()) << result.error().message;
     compare(**result, 80, 48, 0);
 }
@@ -233,7 +235,7 @@ TEST_P(D3D11VideoReadbackTest, RejectsWrongDeviceAndSliceThenRemainsUsable) {
     auto input = make_frame();
     ASSERT_NE(input, nullptr);
     input->test_resource().array_slice = 2;
-    auto bad_slice = readback.readback(*input);
+    auto bad_slice = readback.readback_to_cpu_frame(*input);
     ASSERT_FALSE(bad_slice.has_value());
     EXPECT_EQ(bad_slice.error().operation, ReadbackOperation::Validate);
     input->test_resource().array_slice = 1;
@@ -241,9 +243,9 @@ TEST_P(D3D11VideoReadbackTest, RejectsWrongDeviceAndSliceThenRemainsUsable) {
     auto other = other_manager.acquire_d3d11();
     ASSERT_TRUE(other.has_value());
     input->test_resource().device = other->get();
-    EXPECT_FALSE(readback.readback(*input).has_value());
+    EXPECT_FALSE(readback.readback_to_cpu_frame(*input).has_value());
     input->test_resource().device = device.get();
-    auto valid = readback.readback(*input);
+    auto valid = readback.readback_to_cpu_frame(*input);
     ASSERT_TRUE(valid.has_value());
     compare(**valid, 64, 32, 1);
 }
@@ -251,7 +253,7 @@ TEST_P(D3D11VideoReadbackTest, RejectsWrongDeviceAndSliceThenRemainsUsable) {
 TEST_P(D3D11VideoReadbackTest, RebuildsStagingWhenSourceDeviceChanges) {
     auto input = make_frame();
     ASSERT_NE(input, nullptr);
-    auto first = readback.readback(*input);
+    auto first = readback.readback_to_cpu_frame(*input);
     ASSERT_TRUE(first.has_value());
     std::weak_ptr<D3D11Device> old_device = device;
     input.reset();
@@ -265,7 +267,7 @@ TEST_P(D3D11VideoReadbackTest, RebuildsStagingWhenSourceDeviceChanges) {
     device = std::move(*other);
     input = make_frame();
     ASSERT_NE(input, nullptr);
-    auto next = readback.readback(*input);
+    auto next = readback.readback_to_cpu_frame(*input);
     ASSERT_TRUE(next.has_value()) << next.error().message;
     compare(**next, 64, 32, 1);
 }
@@ -280,10 +282,10 @@ TEST_P(D3D11VideoReadbackTest, RebuildsStagingWhenPixelFormatChanges) {
     }
     auto first = make_frame();
     ASSERT_NE(first, nullptr);
-    ASSERT_TRUE(readback.readback(*first).has_value());
+    ASSERT_TRUE(readback.readback_to_cpu_frame(*first).has_value());
     auto second = make_frame(64, 32, 61, 29, 0, other);
     ASSERT_NE(second, nullptr);
-    auto result = readback.readback(*second);
+    auto result = readback.readback_to_cpu_frame(*second);
     ASSERT_TRUE(result.has_value()) << result.error().message;
     compare(**result, 64, 32, 0, other);
 }
@@ -308,9 +310,75 @@ INSTANTIATE_TEST_SUITE_P(PlanarFormats, D3D11VideoReadbackTest,
 TEST(D3D11VideoReadbackErrorTest, RejectsCpuResources) {
     detail::OwnedCpuVideoFrameBuffer input(VideoPixelFormat::Nv12, 8, 8);
     D3D11VideoReadback reader;
-    auto result = reader.readback(input);
+    auto result = reader.readback_to_cpu_frame(input);
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().operation, ReadbackOperation::Validate);
+}
+
+TEST(D3D11VideoConversionTest, RejectsUnsupportedOutputFormatBeforeAccessingDevice) {
+    D3D11VideoConversion converter(std::make_shared<GpuDeviceManager>());
+    const NativeFrame input(nullptr, {}, VideoPixelFormat::Nv12, 64, 32, 0);
+
+    const auto result = converter.convert(input, VideoPixelFormat::P010, 64, 32);
+
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().native_code, E_NOTIMPL);
+}
+
+TEST(D3D11VideoConversionTest, RendersSelectedNv12SliceAsOpaqueRgbaAndRejectsP010) {
+    auto manager = std::make_shared<GpuDeviceManager>();
+    auto device = manager->acquire_d3d11();
+    if (!device) GTEST_SKIP() << device.error().message;
+    constexpr std::uint32_t width = 64;
+    constexpr std::uint32_t height = 32;
+    std::vector<std::byte> first(width * height * 3 / 2, std::byte{128});
+    std::fill_n(first.begin(), width * height, std::byte{16});
+    auto red = first;
+    std::fill_n(red.begin(), width * height, std::byte{81});
+    for (std::size_t i = width * height; i < red.size(); i += 2) {
+        red[i] = std::byte{90};
+        red[i + 1] = std::byte{240};
+    }
+    D3D11_SUBRESOURCE_DATA initial[] = {{first.data(), width, 0}, {red.data(), width, 0}};
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 2;
+    desc.Format = DXGI_FORMAT_NV12;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    UINT support = 0;
+    auto* native = (*device)->native_device();
+    if (FAILED(native->CheckFormatSupport(desc.Format, &support)) ||
+        !(support & D3D11_FORMAT_SUPPORT_TEXTURE2D)) GTEST_SKIP() << "NV12 texture unsupported";
+    ASSERT_EQ(native->CreateTexture2D(&desc, initial, texture.GetAddressOf()), S_OK);
+    ffmpeg::video_renderer::FfmpegVideoRendererBackend renderer(
+        std::make_shared<D3D11VideoReadback>(), nullptr,
+        std::make_shared<D3D11VideoConversion>(manager));
+    ASSERT_TRUE(renderer.configure({.output_width = 32, .output_height = 16}));
+    contracts::media::DecodedVideo input{
+        .buffer = std::make_unique<NativeFrame>(*device, texture, VideoPixelFormat::Nv12, 60, 28, 1),
+        .pts_us = 123,
+    };
+    auto result = renderer.render(input);
+    if (!result && (result.error().native_code == E_NOTIMPL ||
+                    result.error().native_code == E_NOINTERFACE)) GTEST_SKIP() << result.error().message;
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_EQ(result->pts_us, 123);
+    EXPECT_EQ(result->stride_bytes, 128U);
+    ASSERT_EQ(result->pixels.size(), 32U * 16U * 4U);
+    for (std::size_t offset : {0U, (32U * 16U - 1U) * 4U}) {
+        EXPECT_GE(std::to_integer<int>(result->pixels[offset]), 245);
+        EXPECT_LE(std::to_integer<int>(result->pixels[offset + 1]), 10);
+        EXPECT_LE(std::to_integer<int>(result->pixels[offset + 2]), 10);
+        EXPECT_EQ(result->pixels[offset + 3], std::byte{255});
+    }
+    input.buffer = std::make_unique<NativeFrame>(*device, texture, VideoPixelFormat::P010, 60, 28, 1);
+    auto unsupported = renderer.render(input);
+    ASSERT_FALSE(unsupported);
+    EXPECT_NE(unsupported.error().message.find("requires a D3D11 NV12 frame"), std::string::npos);
 }
 
 } // namespace

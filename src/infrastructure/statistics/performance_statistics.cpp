@@ -148,7 +148,8 @@ std::string serialize(const ffmpeg::video_renderer::VideoRendererStatistics& rep
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::fixed << std::setprecision(6)
-        << "{\"schema_version\":1,\"module\":\"video_renderer\",\"backend\":\"ffmpeg_swscale\""
+        << "{\"schema_version\":1,\"module\":\"video_renderer\",\"backend\":\""
+        << (report.gpu_conversion_enabled ? "ffmpeg_with_gpu_conversion" : "ffmpeg_swscale") << '"'
         << ",\"reason\":\"unconfigure\",\"configured_at_unix_ms\":" << report.configured_at_unix_ms
         << ",\"finished_at_unix_ms\":" << report.finished_at_unix_ms
         << ",\"configured_duration_ms\":" << report.configured_duration_ns / 1e6
@@ -177,6 +178,7 @@ std::string serialize(const ffmpeg::video_renderer::VideoRendererStatistics& rep
     out << ",\"create_scaler\":"; timing_json(out, report.create_scaler);
     out << ",\"allocate_rgba\":"; timing_json(out, report.allocate_rgba);
     out << ",\"scale\":"; timing_json(out, report.scale);
+    out << ",\"gpu_convert\":"; timing_json(out, report.gpu_convert);
     out << "}}";
     return out.str();
 }
